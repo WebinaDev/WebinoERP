@@ -118,6 +118,14 @@ webinaagency.ir, www.webinaagency.ir {
 			header_up X-Webina-Tenant {args[0]}
 		}
 	}
+	# Non-image public-disk files (video, audio, pdf, fonts) are not served by the Next frontend: go to the tenant backend.
+	@tStorageFile path_regexp tStorageFile (?i)^/(storage|uploads)/.+\.(mp4|webm|mov|m4v|mp3|m4a|aac|ogg|opus|wav|pdf|woff2?|ttf|otf)$
+	handle @tStorageFile {
+		reverse_proxy {args[0]}-backend:8080 {
+			header_up Host {host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
 	# Anonymous HTML microcache (edge nginx :8082, key host+URL). Requests with any
 	# cookie or Authorization header, non-GET, API/Next/file paths go straight to the tenant.
 	@tHtml {
