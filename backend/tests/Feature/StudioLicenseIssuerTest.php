@@ -110,6 +110,24 @@ class StudioLicenseIssuerTest extends TestCase
         $this->assertSame('active', $b['status']);
     }
 
+    public function test_renew_and_revoke_expiry_are_exact_under_non_utc_app_timezone(): void
+    {
+        $tz = date_default_timezone_get();
+        date_default_timezone_set('Asia/Tehran');
+        config(['app.timezone' => 'Asia/Tehran']);
+        try {
+            $a = StudioLicenseIssuer::verifyWithPublicKey($this->op('issue')->json('license'), $this->publicKey);
+            $b = StudioLicenseIssuer::verifyWithPublicKey($this->op('renew')->json('license'), $this->publicKey);
+            $this->assertSame(strtotime($a['expiry']) + 30 * 86400, strtotime($b['expiry']));
+            $r = StudioLicenseIssuer::verifyWithPublicKey($this->op('revoke')->json('license'), $this->publicKey);
+            $this->assertSame($b['expiry'], $r['expiry']);
+            $row = \Modules\Platform\Entities\StudioLicense::query()->where('revision', 3)->first();
+            $this->assertSame(strtotime($r['expiry']), $row->expires_at->getTimestamp());
+        } finally {
+            date_default_timezone_set($tz);
+        }
+    }
+
     public function test_revoke_yields_signed_revoked_with_higher_revision(): void
     {
         $this->op('issue');

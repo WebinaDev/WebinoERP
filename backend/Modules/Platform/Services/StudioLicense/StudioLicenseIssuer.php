@@ -61,18 +61,20 @@ class StudioLicenseIssuer
             }
             $latest = StudioLicense::query()->where('tenant_id', $tenantId)->orderByDesc('revision')->first();
             $now = time();
+            // Signed payload is the source of truth (UTC); DB datetime columns follow app timezone.
+            $latestExpiry = $latest ? $this->signedExpiry($latest) : null;
             $term = max(1, (int) $tenant->term_days) * 86400;
 
             if ($operation === 'renew') {
                 if (! $latest || $latest->status !== 'active') {
                     throw new LicenseStateConflict('No active licence to renew.');
                 }
-                $expiry = max($now, $latest->expires_at->getTimestamp()) + $term;
+                $expiry = max($now, $latestExpiry) + $term;
             } elseif ($operation === 'revoke') {
                 if (! $latest) {
                     throw new LicenseStateConflict('No licence to revoke.');
                 }
-                $expiry = max($now + 86400, $latest->expires_at->getTimestamp());
+                $expiry = max($now + 86400, $latestExpiry);
             } else {
                 $expiry = $now + $term;
             }
@@ -102,11 +104,22 @@ class StudioLicenseIssuer
                 'key_id' => $envelope['key_id'],
                 'envelope' => json_encode($envelope, JSON_UNESCAPED_SLASHES),
                 'payload_sha256' => hash('sha256', base64_decode($envelope['payload'])),
-                'issued_at' => gmdate('Y-m-d H:i:s', $now),
-                'expires_at' => gmdate('Y-m-d H:i:s', $expiry),
+                'issued_at' => \Illuminate\Support\Carbon::createFromTimestamp($now)->setTimezone(config('app.timezone')),
+                'expires_at' => \Illuminate\Support\Carbon::createFromTimestamp($expiry)->setTimezone(config('app.timezone')),
                 'requested_ip' => $ip,
             ]);
         });
+    }
+
+    private function signedExpiry(StudioLicense $license): int
+    {
+        $p = json_decode((string) base64_decode($license->envelopeArray()['payload'] ?? '', true), true);
+        $t = is_array($p) && is_string($p['expiry'] ?? null) ? \DateTimeImmutable::createFromFormat('!Y-m-d\\TH:i:s\\Z', $p['expiry'], new \DateTimeZone('UTC')) : false;
+        if (! $t) {
+            throw new RuntimeException('Stored licence has no valid signed expiry.');
+        }
+
+        return $t->getTimestamp();
     }
 
     /** @return array{alg:string,key_id:string,payload:string,signature:string} */
