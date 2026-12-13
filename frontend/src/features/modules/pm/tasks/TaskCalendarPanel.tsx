@@ -4,8 +4,10 @@ import { useMemo, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import type { TaskCalendarEvent } from './types';
+import { expandEventsByDay, type CalendarDayEvent } from './calendar-events';
 import { useLocale } from '@/hooks/use-locale-next';
 import { buildMonthGrid, shiftMonth } from '@/lib/locale/month-grid';
 import { toLocaleDigits } from '@/lib/locale';
@@ -17,29 +19,27 @@ type Props = {
   onSelectTask: (id: number) => void;
 };
 
-function parseDueKey(dueAt: string): string {
-  return dueAt.slice(0, 10);
-}
-
 export function TaskCalendarPanel({ events, month, onMonthChange, onSelectTask }: Props) {
   const t = useTranslations('pm.tasks');
-  const { formatDate, locale } = useLocale();
+  const { formatDate, formatDigits, locale, isRtl } = useLocale();
   const [selectedIso, setSelectedIso] = useState<string | null>(null);
 
   const weeks = useMemo(() => buildMonthGrid(month, locale), [month, locale]);
 
-  const eventsByDay = useMemo(() => {
-    const map = new Map<string, TaskCalendarEvent[]>();
-    for (const ev of events) {
-      const key = parseDueKey(ev.due_at);
-      const arr = map.get(key) ?? [];
-      arr.push(ev);
-      map.set(key, arr);
-    }
-    return map;
-  }, [events]);
+  const gridDays = useMemo(() => weeks.flat().filter((c) => c.iso), [weeks]);
+  const windowFrom = gridDays[0]?.iso ?? '';
+  const windowTo = gridDays[gridDays.length - 1]?.iso ?? '';
 
-  const selectedEvents = selectedIso ? eventsByDay.get(selectedIso) ?? [] : [];
+  // Multi-day tasks appear on every related day of the visible month; the real
+  // end day is flagged (isEnd) so «پایان» is always identifiable.
+  const eventsByDay = useMemo(
+    () => expandEventsByDay(events, windowFrom, windowTo),
+    [events, windowFrom, windowTo],
+  );
+
+  const selectedEvents: CalendarDayEvent[] = selectedIso
+    ? eventsByDay.get(selectedIso) ?? []
+    : [];
   const monthTitle = formatDate(
     weeks.flat().find((c) => c.day === 15)?.iso || weeks.flat().find((c) => c.day > 0)?.iso || '',
   );
@@ -49,8 +49,14 @@ export function TaskCalendarPanel({ events, month, onMonthChange, onSelectTask }
       ? [t('weekdaySat'), t('weekdaySun'), t('weekdayMon'), t('weekdayTue'), t('weekdayWed'), t('weekdayThu'), t('weekdayFri')]
       : [t('weekdayMon'), t('weekdayTue'), t('weekdayWed'), t('weekdayThu'), t('weekdayFri'), t('weekdaySat'), t('weekdaySun')];
 
+  const formatRange = (ev: TaskCalendarEvent) =>
+    t('rangeStartEnd', { start: formatDate(ev.start), end: formatDate(ev.end) });
+
   return (
-    <div className="grid min-w-0 max-w-full gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,17.5rem)]">
+    <div
+      className="grid min-w-0 max-w-full gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,17.5rem)]"
+      dir={isRtl ? 'rtl' : 'ltr'}
+    >
       <Card>
         <CardContent className="space-y-3 pt-6">
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
@@ -80,6 +86,7 @@ export function TaskCalendarPanel({ events, month, onMonthChange, onSelectTask }
                       key={`${wi}-${di}`}
                       type="button"
                       disabled={!cell.day}
+                      aria-pressed={isSelected}
                       className={cn(
                         'border-border/60 bg-muted/20 min-h-[88px] rounded-md border p-1 text-start align-top',
                         isSelected && 'ring-primary/40 ring-2',
@@ -93,17 +100,39 @@ export function TaskCalendarPanel({ events, month, onMonthChange, onSelectTask }
                             {toLocaleDigits(String(cell.day), locale)}
                           </div>
                           <div className="flex max-h-[56px] flex-col gap-0.5 overflow-y-auto">
-                            {dayEvents.slice(0, 3).map((ev) => (
-                              <span
-                                key={ev.id}
-                                className="bg-primary/15 truncate rounded px-1 py-0.5 text-[10px] leading-tight"
-                                title={ev.title}
-                              >
-                                {ev.title.slice(0, 18)}
-                              </span>
-                            ))}
+                            {dayEvents.slice(0, 3).map((ev) => {
+                              const multiDay = ev.start !== ev.end;
+                              // The end marker is only meaningful for spanning tasks;
+                              // single-day tasks are their own start and end.
+                              const isRangeEnd = multiDay && ev.isEnd;
+                              return (
+                                <span
+                                  key={ev.id}
+                                  className={cn(
+                                    'truncate rounded px-1 py-0.5 text-[10px] leading-tight',
+                                    isRangeEnd ? 'bg-primary/40 font-medium' : 'bg-primary/15',
+                                  )}
+                                  title={
+                                    isRangeEnd
+                                      ? `${ev.title} · ${t('rangeEnd')}: ${formatDate(ev.end)}`
+                                      : multiDay
+                                        ? `${ev.title} · ${formatRange(ev)}`
+                                        : ev.title
+                                  }
+                                >
+                                  {ev.title.slice(0, 18)}
+                                  {isRangeEnd ? (
+                                    <span aria-hidden="true" className="ms-0.5 font-bold">
+                                      ✓
+                                    </span>
+                                  ) : null}
+                                </span>
+                              );
+                            })}
                             {dayEvents.length > 3 ? (
-                              <span className="text-muted-foreground text-[10px]">+{dayEvents.length - 3}</span>
+                              <span className="text-muted-foreground text-[10px]">
+                                +{formatDigits(dayEvents.length - 3)}
+                              </span>
                             ) : null}
                           </div>
                         </>
@@ -126,16 +155,29 @@ export function TaskCalendarPanel({ events, month, onMonthChange, onSelectTask }
           ) : selectedEvents.length === 0 ? (
             <p className="text-muted-foreground text-sm">{t('noTasks')}</p>
           ) : (
-            selectedEvents.map((ev) => (
-              <button
-                key={ev.id}
-                type="button"
-                className="hover:bg-muted/50 w-full rounded-md border p-3 text-start transition-colors"
-                onClick={() => onSelectTask(ev.id)}
-              >
-                <span className="font-medium">{ev.title}</span>
-              </button>
-            ))
+            selectedEvents.map((ev) => {
+              const multiDay = ev.start !== ev.end;
+              return (
+                <button
+                  key={ev.id}
+                  type="button"
+                  className="hover:bg-muted/50 w-full rounded-md border p-3 text-start transition-colors"
+                  onClick={() => onSelectTask(ev.id)}
+                >
+                  <span className="font-medium">{ev.title}</span>
+                  {multiDay ? (
+                    <span className="text-muted-foreground mt-1 block text-xs">
+                      {formatRange(ev)}
+                    </span>
+                  ) : null}
+                  {ev.isEnd && multiDay ? (
+                    <Badge variant="secondary" className="mt-1.5 text-[10px]">
+                      {t('rangeEnd')}: {formatDate(ev.end)}
+                    </Badge>
+                  ) : null}
+                </button>
+              );
+            })
           )}
         </CardContent>
       </Card>

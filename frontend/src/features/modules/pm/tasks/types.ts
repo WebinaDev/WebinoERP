@@ -49,7 +49,10 @@ export type TaskRow = {
 export type TaskCalendarEvent = {
   id: number;
   title: string;
-  due_at: string;
+  /** Inclusive first day of the task (YYYY-MM-DD). */
+  start: string;
+  /** Inclusive last day of the task — its real end (YYYY-MM-DD). */
+  end: string;
 };
 
 export type TaskGanttItem = {

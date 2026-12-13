@@ -6513,7 +6513,15 @@
         "noTemplate": "بدون قالب",
         "nameRequired": "نام پروژه الزامی است.",
         "created": "پروژه ایجاد شد"
-      }
+      },
+      "logoAlt": "لوگوی {name}",
+      "emptyLogo": "لوگوی ثبت‌نشده",
+      "notAvailable": "در دسترس نیست",
+      "metaContracts": "قرارداد: {count}",
+      "metaSites": "سایت: {count}",
+      "metaInvoices": "فاکتور: {count}",
+      "metaTickets": "تیکت: {count}",
+      "metaAppointments": "قرار: {count}"
     },
     "chat": {
       "title": "چت تیمی",
@@ -6609,7 +6617,7 @@
       "confirmDelete": "آیا از حذف این وظیفه مطمئن هستید؟",
       "todo": "انجام‌نشده",
       "in_progress": "در حال انجام",
-      "review": "بازبینی",
+      "review": "در حال بررسی",
       "done": "انجام‌شده",
       "open": "باز",
       "completed": "تکمیل‌شده",
@@ -6653,7 +6661,11 @@
       "colAssignee": "مسئول",
       "durationDaysShort": "{count} روز",
       "progressPercent": "{value}٪",
-      "clearFilters": "پاک کردن فیلترها"
+      "clearFilters": "پاک کردن فیلترها",
+      "projectCarousel": "پروژه‌ها",
+      "projectCarouselHint": "برای دیدن کانبان هر پروژه، روی کارت آن بزنید.",
+      "rangeEnd": "پایان",
+      "rangeStartEnd": "{start} تا {end}"
     },
     "timeTracking": {
       "active": "تایمر فعال",

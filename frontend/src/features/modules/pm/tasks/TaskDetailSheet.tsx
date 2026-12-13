@@ -417,9 +417,18 @@ export function TaskDetailSheet({ taskId, open, onOpenChange, onUpdated }: Props
 
             <div>
               <Label className="mb-2 block">{t('checklist')}</Label>
+              {/* Stored order = the execution order authored by users; render it
+                  as-is (with a visible step number) and never reorder or rewrite
+                  items, so checked states and previous edits stay intact. */}
               <ul className="space-y-2">
-                {checklist.map((item) => (
+                {checklist.map((item, index) => (
                   <li key={item.id} className="flex items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className="text-muted-foreground w-5 shrink-0 text-end text-xs tabular-nums"
+                    >
+                      {formatDigits(index + 1)}.
+                    </span>
                     <Checkbox
                       checked={item.checked}
                       onCheckedChange={() => void handleChecklistToggle(item.id)}
