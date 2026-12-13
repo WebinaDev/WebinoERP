@@ -66,6 +66,11 @@ class PlatformResource extends Model
         return $this->belongsTo(PlatformServer::class, 'server_id');
     }
 
+    public function environment()
+    {
+        return $this->belongsTo(PlatformEnvironment::class, 'environment_id');
+    }
+
     protected static function booted(): void
     {
         static::creating(function (self $model) {

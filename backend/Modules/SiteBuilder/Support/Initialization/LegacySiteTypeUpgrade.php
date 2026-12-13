@@ -20,7 +20,7 @@ final class LegacySiteTypeUpgrade
         foreach ([
             ['blog', 'وبلاگ', 'Blog', false, false, true, 4],
             ['resume', 'رزومه', 'Resume', true, true, false, 10],
-            ['link-hub', 'لینک‌ها', 'Links', true, false, true, 14],
+            ['link-hub', 'لینک‌هاب', 'Links', true, false, true, 14],
         ] as [$slug, $fa, $en, $builtin, $addon, $enabled, $sort]) {
             WebinoDashboardFeature::query()->firstOrCreate(['slug' => $slug], [
                 'name_fa' => $fa,

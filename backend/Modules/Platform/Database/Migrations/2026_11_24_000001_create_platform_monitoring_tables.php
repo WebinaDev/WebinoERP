@@ -11,7 +11,8 @@ return new class extends Migration
         if (! Schema::hasTable('platform_metric_snapshots')) {
             Schema::create('platform_metric_snapshots', function (Blueprint $table) {
                 $table->id();
-                $table->foreignId('server_id')->constrained('platform_servers')->cascadeOnDelete();
+                // Nullable: project/resource-scope snapshots have no server.
+                $table->foreignId('server_id')->nullable()->constrained('platform_servers')->cascadeOnDelete();
                 $table->foreignId('project_id')->nullable()->constrained('platform_projects')->nullOnDelete();
                 $table->foreignId('resource_id')->nullable()->constrained('platform_resources')->nullOnDelete();
                 $table->string('scope', 32)->default('server'); // server|project|resource|service
@@ -30,7 +31,8 @@ return new class extends Migration
         if (! Schema::hasTable('platform_metric_rollups_hourly')) {
             Schema::create('platform_metric_rollups_hourly', function (Blueprint $table) {
                 $table->id();
-                $table->foreignId('server_id')->constrained('platform_servers')->cascadeOnDelete();
+                // Nullable: mirrors platform_metric_snapshots (project/resource scope).
+                $table->foreignId('server_id')->nullable()->constrained('platform_servers')->cascadeOnDelete();
                 $table->foreignId('project_id')->nullable()->constrained('platform_projects')->nullOnDelete();
                 $table->foreignId('resource_id')->nullable()->constrained('platform_resources')->nullOnDelete();
                 $table->string('scope', 32)->default('server');

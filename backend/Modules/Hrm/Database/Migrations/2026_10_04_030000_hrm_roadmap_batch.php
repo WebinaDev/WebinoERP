@@ -29,7 +29,9 @@ return new class extends Migration
                 $table->foreignId('employee_id')->nullable()->constrained('hrm_employees')->nullOnDelete();
                 $table->string('raw_code', 64)->nullable();
                 $table->string('national_id', 20)->nullable();
-                $table->dateTime('punched_at');
+                // Nullable: invalid punches (unparseable timestamp) are kept
+                // for auditing without a known time.
+                $table->dateTime('punched_at')->nullable();
                 $table->string('direction', 8)->default('in');
                 $table->string('source', 20)->default('device');
                 $table->string('status', 20)->default('applied');

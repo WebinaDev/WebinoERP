@@ -296,6 +296,14 @@ class HrmAttendanceIngestService
         if (in_array($norm, ['out', 'exit', 'khurooj', 'khorooj', 'leaving', 'off'], true)) {
             return 'out';
         }
+        // ZKTeco state codes such as "C/In", "C/Out", "COut", "G/Out" and
+        // Persian ورود/خروج labels used by some device exports.
+        if (str_contains($norm, 'out') || str_contains((string) $value, 'خروج')) {
+            return 'out';
+        }
+        if (str_contains($norm, 'in') || str_contains((string) $value, 'ورود')) {
+            return 'in';
+        }
 
         return 'in';
     }

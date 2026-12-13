@@ -289,18 +289,94 @@ class MePortalController extends Controller
     public function profileShow(): JsonResponse
     {
         $employee = $this->resolveEmployee();
-        if (! $employee) {
-            return response()->json(['message' => __('messages.no_employee_profile_linked_to_this_user')], 404);
-        }
 
-        $profile = $employee->profile;
-
+        // The smoke contract (tests/fixtures/routes.manifest.json → hrm/my-profile)
+        // expects a reachable profile for authenticated roles; a user without a
+        // linked employee gets an empty profile payload instead of a 404 so the
+        // My Profile page can render its empty state.
         return response()->json([
             'data' => [
                 'employee' => $employee,
-                'profile' => $profile,
+                'profile' => $employee?->profile,
             ],
         ]);
+    }
+
+    /**
+     * GET /api/v1/hrm/payroll/decrees — organization-wide decree list for the
+     * Payroll Decrees admin page ({ data: { decrees: [...] } }).
+     */
+    public function payrollDecreesIndex(): JsonResponse
+    {
+        if (! Schema::hasTable('hrm_employment_decrees')) {
+            return response()->json(['data' => ['decrees' => []]]);
+        }
+
+        $decrees = HrmEmploymentDecree::query()
+            ->with('employee:id,employee_code,first_name,last_name')
+            ->orderByDesc('effective_from')
+            ->orderByDesc('id')
+            ->get();
+
+        return response()->json(['data' => ['decrees' => $decrees]]);
+    }
+
+    /**
+     * POST /api/v1/hrm/payroll/decrees — issue a decree from the Payroll Decrees
+     * page (employee_id + engagement/pay basis/money fields) and mirror the
+     * change onto the personnel record, like StaffNestedController::decreesStore.
+     */
+    public function payrollDecreesStore(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'employee_id' => 'required|exists:hrm_employees,id',
+            'decree_no' => 'nullable|string|max:64',
+            'decree_type' => 'required|string|max:40',
+            'status' => 'nullable|string|max:30',
+            'effective_from' => 'required|date',
+            'effective_to' => 'nullable|date|after_or_equal:effective_from',
+            'job_title' => 'nullable|string|max:150',
+            'job_code' => 'nullable|string|max:50',
+            'department' => 'nullable|string|max:100',
+            'contract_type' => 'nullable|string|max:50',
+            'engagement_type' => 'nullable|in:full_time,part_time,contractor,freelance,project,remote',
+            'pay_basis' => 'nullable|in:monthly,daily,hourly,project_fee',
+            'base_salary' => 'nullable|numeric|min:0',
+            'daily_wage' => 'nullable|numeric|min:0',
+            'hourly_rate' => 'nullable|numeric|min:0',
+            'project_fee' => 'nullable|numeric|min:0',
+            'insurance_applicable' => 'nullable|boolean',
+            'tax_applicable' => 'nullable|boolean',
+            'benefits' => 'nullable|array',
+            'signer_name' => 'nullable|string|max:100',
+            'signer_role' => 'nullable|string|max:100',
+        ]);
+
+        $employee = HrmEmployee::query()->findOrFail($data['employee_id']);
+        $data['user_id'] = $employee->user_id;
+        $data['status'] = $data['status'] ?? 'issued';
+        $data['job_title'] = $data['job_title'] ?? $employee->position;
+        if (empty($data['decree_no'])) {
+            $data['decree_no'] = 'DEC-'.$employee->employee_code.'-'.date('Ymd');
+        }
+
+        $decree = HrmEmploymentDecree::query()->create($data);
+
+        $employee->update(array_filter([
+            'position' => $data['job_title'] ?? null,
+            'department' => $data['department'] ?? null,
+            'contract_type' => $data['contract_type'] ?? null,
+            'engagement_type' => $data['engagement_type'] ?? null,
+            'pay_basis' => $data['pay_basis'] ?? null,
+            'base_salary' => $data['base_salary'] ?? null,
+            'daily_rate' => $data['daily_wage'] ?? null,
+            'hourly_rate' => $data['hourly_rate'] ?? null,
+            'project_fee' => $data['project_fee'] ?? null,
+            'insurance_applicable' => $data['insurance_applicable'] ?? null,
+            'tax_applicable' => $data['tax_applicable'] ?? null,
+        ], fn ($v) => ! is_null($v)));
+
+        return response()->json(['data' => $decree, 'message' => __('messages.decree_saved')], 201);
     }
 
     public function profileUpdate(Request $request): JsonResponse

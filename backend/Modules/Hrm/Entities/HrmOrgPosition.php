@@ -10,19 +10,24 @@ class HrmOrgPosition extends Model
 {
     protected $table = 'hrm_org_positions';
 
+    /**
+     * Real columns of hrm_org_positions (parity schema: title/department/
+     * parent_id/sort_order/is_active + later incumbent_employee_id ALTER).
+     * The phase-B column names (code/department_id/parent_position_id/…)
+     * never exist because the parity migration creates the table first.
+     */
     protected $fillable = [
-        'code',
         'title',
-        'department_id',
-        'parent_position_id',
-        'is_approved_quota',
-        'job_grade',
-        'status',
+        'department',
+        'parent_id',
+        'sort_order',
+        'is_active',
+        'incumbent_employee_id',
     ];
 
     protected $casts = [
-        'is_approved_quota' => 'boolean',
-        'job_grade' => 'integer',
+        'is_active' => 'boolean',
+        'sort_order' => 'integer',
     ];
 
     public function department(): BelongsTo
@@ -32,16 +37,28 @@ class HrmOrgPosition extends Model
 
     public function parent(): BelongsTo
     {
-        return $this->belongsTo(self::class, 'parent_position_id');
+        return $this->belongsTo(self::class, 'parent_id');
     }
 
     public function children(): HasMany
     {
-        return $this->hasMany(self::class, 'parent_position_id');
+        return $this->hasMany(self::class, 'parent_id');
     }
 
     public function histories(): HasMany
     {
         return $this->hasMany(HrmOrgStructureHistory::class, 'position_id');
+    }
+
+    /** Employee currently occupying this position (hrm_org_positions.incumbent_employee_id). */
+    public function incumbent(): BelongsTo
+    {
+        return $this->belongsTo(HrmEmployee::class, 'incumbent_employee_id');
+    }
+
+    /** Succession plans registered against this position. */
+    public function successors(): HasMany
+    {
+        return $this->hasMany(HrmSuccessionPlan::class, 'position_id');
     }
 }
