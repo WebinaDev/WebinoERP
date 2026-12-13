@@ -4,7 +4,16 @@ vi.mock("./ids", () => ({ uid: (p: string) => `${p}-test` }))
 vi.mock("./render/runtime", () => ({ useBuilderRuntime: () => ({ siteName: "علی خبری", logoUrl: "/logo.svg" }) }))
 vi.mock("./storefront/use-catalog", () => ({ fetchCatalogPayload: () => Promise.resolve(null) }))
 vi.mock("./cart", () => ({ addToCart: () => undefined }))
-vi.mock("next/link", () => ({ default: ({ href, children, ...rest }: { href: string; children: unknown }) => ({ type: "a", props: { href, ...rest, children }, key: null, $$typeof: Symbol.for("react.element") }) }))
+// Build the anchor with the real React.createElement: hand-crafting an element
+// object with Symbol.for("react.element") breaks on React 19, whose elements
+// carry Symbol.for("react.transitional.element") (isValidElement → false).
+vi.mock("next/link", async () => {
+  const { createElement } = await import("react")
+  return {
+    default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) =>
+      createElement("a", { href, ...rest }, children),
+  }
+})
 
 import { renderToStaticMarkup } from "react-dom/server"
 import * as React from "react"
