@@ -52,12 +52,17 @@ jobs:
           curl -fsSL "https://dl.static-php.dev/static-php-cli/bulk/$F" -o /tmp/phpstatic/php.tgz
           tar xzf /tmp/phpstatic/php.tgz -C /tmp/phpstatic
           chmod +x /tmp/phpstatic/php
-          /tmp/phpstatic/php -v
+          /tmp/phpstatic/php -v | head -1 | tee /tmp/php_version.txt
           /tmp/phpstatic/php -m | sort | tee /tmp/php_modules.txt
           echo "== required module check (warn only) =="
+          MISSING=""
           for m in pdo_sqlite sqlite3 mbstring dom xml tokenizer openssl sodium curl zip fileinfo bcmath intl gd pcntl posix simplexml xmlreader xmlwriter ctype filter session iconv phar readline sockets exif calendar; do
-            grep -qix "$m" /tmp/php_modules.txt || echo "MISSING_MODULE=$m"
+            grep -qix "$m" /tmp/php_modules.txt || MISSING="$MISSING $m"
           done
+          echo "MISSING_MODULES=[$MISSING]"
+          echo "::notice title=PHP_VERSION::$(cat /tmp/php_version.txt)"
+          echo "::notice title=PHP_MODULES::$(tr '\n' ' ' < /tmp/php_modules.txt)"
+          echo "::notice title=PHP_MISSING_MODULES::[${MISSING:-none}]"
 
       - name: Upload vendor.tgz + php binary as chunked git blobs
         env:
@@ -97,6 +102,8 @@ jobs:
                   print('uploaded part %d/%d -> %s' % (len(shas), (len(raw) + CHUNK - 1) // CHUNK, b['sha']))
               print('BLOBSET label=%s size=%d sha256=%s parts=%d' % (label, len(raw), sha256, len(shas)))
               print('SHAS_%s=%s' % (label.upper(), ','.join(shas)))
+              print('::notice title=BLOBSET_%s::size=%d sha256=%s parts=%d' % (label.upper(), len(raw), sha256, len(shas)))
+              print('::notice title=SHAS_%s::%s' % (label.upper(), ','.join(shas)))
           upload('/tmp/vendor.tgz', 'vendor')
           upload('/tmp/phpstatic/php', 'php')
           PYEOF
