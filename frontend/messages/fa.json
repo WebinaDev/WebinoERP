@@ -6711,6 +6711,15 @@
       "billableTime": "قابل صورتحساب",
       "nonBillableTime": "غیرقابل صورتحساب",
       "byTask": "بر اساس وظیفه"
+    },
+    "contracts": {
+      "customer": "مشتری",
+      "noCustomer": "بدون مشتری",
+      "customerLabel": "مشتری قرارداد",
+      "changeCustomer": "تغییر مشتری قرارداد",
+      "selectCustomer": "انتخاب مشتری…",
+      "customerSaved": "مشتری قرارداد به‌روزرسانی شد",
+      "identitySource": "نام و لوگو از پرونده مشتری خوانده می‌شود"
     }
   },
   "docs": {

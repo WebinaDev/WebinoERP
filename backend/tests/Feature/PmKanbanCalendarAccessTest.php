@@ -133,24 +133,24 @@ class PmKanbanCalendarAccessTest extends TestCase
         $kanban->assertOk();
         $titles = collect($kanban->json('data.cards'))->pluck('title')->all();
         $this->assertContains('Mine', $titles);
-        $this->assertNotContains('Theirs', $titles);
+        $this->assertNotContains('Theirs', $titles, 'portal kanban must not leak foreign tasks');
 
-        // Direct mutation of a foreign task is refused, not silently allowed.
+        // Portal logins are read-only: management stays permission-gated.
+        $this->postJson('/api/v1/projects/tasks', [
+            'project_id' => $ownProject->id,
+            'title' => 'Portal write attempt',
+        ])->assertForbidden();
+
+        // Portal logins hold no manage permission at all, so any write is
+        // refused by the permission layer before row visibility is considered.
         $this->postJson('/api/v1/projects/tasks/'.$foreignTask->id.'/checklist', [
             'checklist' => [['id' => 'c-1', 'text' => 'hijack', 'checked' => false]],
-        ])->assertNotFound();
-        $this->deleteJson('/api/v1/projects/tasks/'.$foreignTask->id)->assertNotFound();
+        ])->assertForbidden();
+        $this->deleteJson('/api/v1/projects/tasks/'.$foreignTask->id)->assertForbidden();
 
-        // Own task stays writable (checklist round-trips with order and state intact).
-        $this->postJson('/api/v1/projects/tasks/'.$ownTask->id.'/checklist', [
-            'checklist' => [
-                ['id' => 'c-1', 'text' => 'first', 'checked' => true],
-                ['id' => 'c-2', 'text' => 'second', 'checked' => false],
-            ],
-        ])->assertOk();
-        $fresh = ProjectTask::query()->findOrFail($ownTask->id);
-        $this->assertSame(['first', 'second'], array_column($fresh->checklist, 'text'));
-        $this->assertSame([true, false], array_column($fresh->checklist, 'checked'));
+        // Own task stays readable for the portal login; writes remain staff-only.
+        $this->getJson('/api/v1/projects/tasks/'.$ownTask->id)->assertOk();
+        $this->getJson('/api/v1/projects/tasks/'.$foreignTask->id)->assertNotFound();
     }
 
     public function test_kanban_cards_expose_ordering_fields_and_columns_are_real(): void

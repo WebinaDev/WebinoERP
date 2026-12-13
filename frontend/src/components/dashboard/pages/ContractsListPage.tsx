@@ -64,7 +64,12 @@ export function ContractsListPage() {
     installments: '',
     product_note: '',
     project_id: '',
+    customer_account_id: '',
   });
+  const [accounts, setAccounts] = useState<{ id: number; name: string }[]>([]);
+  const [accountsError, setAccountsError] = useState<string | null>(null);
+  const [detailCustomerId, setDetailCustomerId] = useState<string>('');
+  const [customerSaved, setCustomerSaved] = useState(false);
 
   const wizardSteps = [
     { id: 1, label: t('auto.ContractsListPage.s_b874f93c') },
@@ -95,9 +100,35 @@ export function ContractsListPage() {
     void load();
   }, [load]);
 
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const res = await apiClient.get('/v1/crm/accounts', { params: { per_page: 100 } });
+        const rows = normalizeListPayload(res.data as Record<string, unknown>);
+        if (alive) {
+          setAccounts(
+            rows
+              .map((r) => ({ id: Number(r.id), name: String(r.name ?? '') }))
+              .filter((a) => Number.isFinite(a.id) && a.name !== ''),
+          );
+          setAccountsError(null);
+        }
+      } catch (e) {
+        if (alive) setAccountsError(getAxiosMessage(e));
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   async function openDetail(r: Row) {
     setDetail(r);
     setDetailFull(null);
+    setCustomerSaved(false);
+    const current = r.crm_account as { id?: number } | null | undefined;
+    setDetailCustomerId(current?.id ? String(current.id) : 'none');
     try {
       const res = await apiClient.get(`/v1/projects/contracts/${String(r.id)}/details`);
       setDetailFull(readEntity<Row>(res.data) ?? r);
@@ -121,6 +152,7 @@ export function ContractsListPage() {
         amount: form.amount ? Number(form.amount) : undefined,
         status: form.status,
         project_id: form.project_id ? Number(form.project_id) : undefined,
+        customer_account_id: form.customer_account_id ? Number(form.customer_account_id) : undefined,
         installments_data: installmentsData,
         notes: form.product_note.trim() || undefined,
       });
@@ -133,7 +165,42 @@ export function ContractsListPage() {
         installments: '',
         product_note: '',
         project_id: '',
+        customer_account_id: '',
       });
+      void load();
+    } catch (e) {
+      setError(getAxiosMessage(e));
+    }
+  }
+
+  function renderIdentity(account: unknown): React.ReactNode {
+    const acc = account as { name?: unknown; logo_url?: unknown } | null | undefined;
+    if (!acc || typeof acc.name !== 'string' || acc.name === '') {
+      return <span className="text-muted-foreground">{t('pm.contracts.noCustomer')}</span>;
+    }
+    return (
+      <span className="inline-flex items-center gap-1.5">
+        {acc.logo_url ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={String(acc.logo_url)} alt="" className="h-4 w-4 rounded object-cover" />
+        ) : null}
+        <span>{acc.name}</span>
+      </span>
+    );
+  }
+
+  async function saveDetailCustomer() {
+    if (!detail?.id) return;
+    try {
+      const res = await apiClient.patch(`/v1/projects/contracts/${String(detail.id)}`, {
+        customer_account_id: detailCustomerId === 'none' ? null : Number(detailCustomerId),
+      });
+      const updated = readEntity<Row>(res.data);
+      if (updated) {
+        setDetail(updated);
+        setDetailFull((prev) => ({ ...(prev ?? updated), ...updated }));
+      }
+      setCustomerSaved(true);
       void load();
     } catch (e) {
       setError(getAxiosMessage(e));
@@ -170,20 +237,21 @@ export function ContractsListPage() {
         <CardContent>
           {error ? <p className="mb-2 text-sm text-destructive">{error}</p> : null}
           <div className="overflow-x-auto rounded-md border">
-            <table className="w-full min-w-[560px] text-sm">
+            <table className="w-full min-w-[640px] text-sm">
               <thead>
                 <tr className="border-b bg-muted/40">
                   <th className="px-3 py-2 text-start">#</th>
                   <th className="px-3 py-2 text-start">{t('auto.ContractsListPage.s_1a9bdb20')}</th>
                   <th className="px-3 py-2 text-start">{t('auto.ContractsListPage.s_f5668e5b')}</th>
                   <th className="px-3 py-2 text-start">{t('auto.ContractsListPage.s_55518965')}</th>
+                  <th className="px-3 py-2 text-start">{t('pm.contracts.customer')}</th>
                   <th className="px-3 py-2 text-start">{t('auto.ContractsListPage.s_8d1cc546')}</th>
                 </tr>
               </thead>
               <tbody>
                 {loading ? (
                   <tr>
-                    <td colSpan={5} className="px-3 py-8 text-center text-muted-foreground">
+                    <td colSpan={6} className="px-3 py-8 text-center text-muted-foreground">
                       {t('auto.ContractsListPage.s_fbac73dc')}
                     </td>
                   </tr>
@@ -194,6 +262,7 @@ export function ContractsListPage() {
                       <td className="px-3 py-2">{String(r.title ?? t('common.none'))}</td>
                       <td className="px-3 py-2">{String(r.amount ?? t('common.none'))}</td>
                       <td className="px-3 py-2">{String(r.status ?? t('common.none'))}</td>
+                      <td className="px-3 py-2">{renderIdentity(r.crm_account)}</td>
                       <td className="px-3 py-2">
                         <div className="flex flex-wrap gap-1">
                           <Button type="button" variant="outline" size="sm" onClick={() => void openDetail(r)}>
@@ -264,6 +333,26 @@ export function ContractsListPage() {
               <div>
                 <label className="text-sm">{t('auto.ContractsListPage.s_55518965')}</label>
                 <Input value={form.status} onChange={(e) => setForm((f) => ({ ...f, status: e.target.value }))} />
+              </div>
+              <div>
+                <label className="text-sm">{t('pm.contracts.customer')}</label>
+                <Select
+                  value={form.customer_account_id || 'none'}
+                  onValueChange={(v) => setForm((f) => ({ ...f, customer_account_id: v === 'none' ? '' : v }))}
+                >
+                  <SelectTrigger aria-label={t('pm.contracts.selectCustomer')}>
+                    <SelectValue placeholder={t('pm.contracts.selectCustomer')} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">{t('pm.contracts.noCustomer')}</SelectItem>
+                    {accounts.map((a) => (
+                      <SelectItem key={a.id} value={String(a.id)}>
+                        {a.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {accountsError ? <p className="mt-1 text-xs text-destructive">{accountsError}</p> : null}
               </div>
             </TabsContent>
             <TabsContent value="2" className="space-y-3 pt-4">
@@ -341,6 +430,36 @@ export function ContractsListPage() {
                   </a>
                 ) : t('common.none')}
               </p>
+
+              <div className="rounded-md border p-3 space-y-2">
+                <p className="font-semibold text-xs text-muted-foreground">{t('pm.contracts.customerLabel')}</p>
+                <p className="text-sm">{renderIdentity((detailFull ?? detail)?.crm_account)}</p>
+                <p className="text-xs text-muted-foreground">{t('pm.contracts.identitySource')}</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Select value={detailCustomerId} onValueChange={setDetailCustomerId}>
+                    <SelectTrigger className="w-full sm:w-[240px]" aria-label={t('pm.contracts.changeCustomer')}>
+                      <SelectValue placeholder={t('pm.contracts.selectCustomer')} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">{t('pm.contracts.noCustomer')}</SelectItem>
+                      {accounts.map((a) => (
+                        <SelectItem key={a.id} value={String(a.id)}>
+                          {a.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <Button type="button" size="sm" onClick={() => void saveDetailCustomer()}>
+                    {t('common.save')}
+                  </Button>
+                </div>
+                {accountsError ? <p className="text-xs text-destructive">{accountsError}</p> : null}
+                {customerSaved ? (
+                  <p className="text-xs text-muted-foreground" role="status">
+                    {t('pm.contracts.customerSaved')}
+                  </p>
+                ) : null}
+              </div>
 
               {detailFull?.lead && typeof detailFull.lead === 'object' ? (
                 <div className="rounded-md border p-3 space-y-1">

@@ -19,6 +19,9 @@ class UpdateAccountRequest extends FormRequest
             'owner_id' => 'nullable|exists:users,id',
             'website' => 'nullable|url|max:255',
             'industry' => 'nullable|string|max:100',
+            // Business identity: logo lives on the CRM account only; projects,
+            // contracts and licenses read it from here instead of copying it.
+            'logo_url' => 'sometimes|nullable|string|max:1000',
         ];
     }
 }

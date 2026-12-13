@@ -21,7 +21,7 @@ class ContractController extends Controller
 
     public function index(Request $request, CustomerAccess $access): JsonResponse
     {
-        $query = Contract::query()->orderByDesc('created_at');
+        $query = Contract::query()->with(['crmAccount:id,name,logo_url'])->orderByDesc('created_at');
         $access->scopeContracts($query, $request->user());
         if ($request->filled('status')) {
             $query->where('status', $request->string('status'));
@@ -65,10 +65,13 @@ class ContractController extends Controller
             'amount' => 'nullable|numeric',
             'installments_data' => 'nullable|array',
             'notes' => 'nullable|string',
+            // Connect/change/disconnect the owning CRM account (null clears it).
+            'customer_account_id' => 'sometimes|nullable|exists:crm_accounts,id',
         ]);
         $c->update($data);
+        $fresh = $c->fresh()->load('crmAccount:id,name,logo_url');
 
-        return response()->json(['data' => $c->fresh()]);
+        return response()->json(['data' => $fresh]);
     }
 
     public function destroy(Request $request, int $id, CustomerAccess $access): JsonResponse
@@ -154,7 +157,7 @@ class ContractController extends Controller
     public function details(Request $request, int $id, CustomerAccess $access): JsonResponse
     {
         $c = $this->visibleContract($request, $id, $access);
-        $c->load(['installments', 'lead']);
+        $c->load(['installments', 'lead', 'crmAccount:id,name,logo_url']);
 
         return response()->json(['data' => $c]);
     }

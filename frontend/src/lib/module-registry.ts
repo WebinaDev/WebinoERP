@@ -703,8 +703,9 @@ export const ERP_MODULES: ErpModuleDef[] = [
       },
     ],
     legacyRedirects: [
-      { from: 'contracts', to: 'docs/contracts' },
-      { from: 'contracts/*', to: 'docs/contracts' },
+      // NOTE: `contracts` is a live projects-group route (ContractsListPage,
+      // LeadsListPage deep links) — it must NOT be claimed by the docs module.
+      // Docs contracts stay reachable at their canonical `docs/contracts` path.
       { from: 'documents', to: 'docs/files' },
     ],
   },

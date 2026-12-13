@@ -6711,6 +6711,15 @@
       "billableTime": "Billable",
       "nonBillableTime": "Non-billable",
       "byTask": "By task"
+    },
+    "contracts": {
+      "customer": "Customer",
+      "noCustomer": "No customer",
+      "customerLabel": "Contract customer",
+      "changeCustomer": "Change contract customer",
+      "selectCustomer": "Select a customer…",
+      "customerSaved": "Contract customer updated",
+      "identitySource": "Name and logo are read from the customer record"
     }
   },
   "docs": {
