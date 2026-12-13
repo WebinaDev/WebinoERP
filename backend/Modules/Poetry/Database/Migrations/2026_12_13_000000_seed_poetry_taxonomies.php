@@ -15,6 +15,16 @@ return new class extends Migration
 
     public function up(): void
     {
+        // Rule: no initial data may be inserted on production from this path.
+        // The guard is checked before anything else, so a production migrate
+        // (fresh install or upgrade) writes zero taxonomy rows here. Existing
+        // rows are never modified or deleted: the trait only inserts missing
+        // terms and down() is a deliberate no-op. Non-production fresh installs
+        // and the test suite still receive the reference taxonomy below.
+        if (app()->environment('production')) {
+            return;
+        }
+
         if (Schema::hasTable('poetry_terms')) {
             $this->run();
         }
