@@ -26,7 +26,12 @@ class ImpersonationPassportTest extends TestCase
         $parts = explode('.', $token);
         $tampered = $parts[0].'.'.$parts[1].'x';
         try {
-            ImpersonationPassport::parse(substr($token, 0, -1).($token[-1] === 'a' ? 'b' : 'a'));
+            // Flip the FIRST signature character: it always carries real HMAC
+            // bits, so the decoded signature bytes change on every run. (Flipping
+            // the LAST base64url char is not deterministic — it can touch only
+            // the unused padding bits and decode to the identical signature.)
+            $sig = $parts[1];
+            ImpersonationPassport::parse($parts[0].'.'.($sig[0] === 'A' ? 'B' : 'A').substr($sig, 1));
             $this->fail('tampered passport was accepted');
         } catch (SiteImpersonationException $e) {
             $this->assertSame(401, $e->status);

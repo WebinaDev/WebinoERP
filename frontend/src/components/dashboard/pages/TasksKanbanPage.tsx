@@ -31,7 +31,13 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { PmAlerts, PmFilterBar, PmPageHeader, PmViewToggle } from '@/features/shared/pm';
+import { ProjectCarousel, type CarouselProject } from '@/features/modules/pm/tasks/ProjectCarousel';
 import { TaskCalendarPanel } from '@/features/modules/pm/tasks/TaskCalendarPanel';
+import { taskToCalendarEvent } from '@/features/modules/pm/tasks/calendar-events';
+import { sortKanbanCards } from '@/lib/pm/kanban-order';
+import { computeKanbanStats } from '@/lib/pm/kanban-stats';
+import { projectStatusDisplayLabel, statusDisplayLabel } from '@/lib/pm/status-label';
+import { projectIdentity } from '@/lib/pm/identity';
 import { TaskDetailSheet } from '@/features/modules/pm/tasks/TaskDetailSheet';
 import { TaskGanttTimeline } from '@/features/modules/pm/tasks/TaskGanttTimeline';
 import type { TaskCalendarEvent, TaskGanttItem, TaskRow } from '@/features/modules/pm/tasks/types';
@@ -48,6 +54,9 @@ type KanbanData = {
     status?: string;
     priority?: string | null;
     swimlane_key?: string | null;
+    due_at?: string | null;
+    starts_at?: string | null;
+    created_at?: string | null;
   }[];
 };
 
@@ -174,16 +183,29 @@ function toGanttItems(rows: TaskRow[]): TaskGanttItem[] {
 export function TasksKanbanPage() {
   const { formatDate, formatDigits, isRtl } = useLocale();
   const t = useTranslations('pm.tasks');
+  const tp = useTranslations('pm.projects');
   const tc = useTranslations('common');
   const none = tc('none');
 
+  /** Project status badges on the carousel are localized via pm.projects keys. */
+  const projectStatusLabel = useCallback(
+    (status: string) =>
+      projectStatusDisplayLabel(status, (key) =>
+        tp.has(key as 'active') ? tp(key as 'active') : undefined,
+      ),
+    [tp]
+  );
+
+  /** Translates stored status values (todo/in_progress/review/done/…) for the active
+   *  locale; custom workflow column names pass through untouched. */
   const statusLabel = useCallback(
-    (status: string) => {
-      if (t.has(status as 'todo')) return t(status as 'todo');
-      return status;
-    },
+    (status: string) =>
+      statusDisplayLabel(status, (key) => (t.has(key as 'todo') ? t(key as 'todo') : undefined)),
     [t]
   );
+
+  /** Column titles are workflow status values — same translation rule. */
+  const columnLabel = statusLabel;
 
   const priorityLabel = useCallback(
     (priority: string) => {
@@ -213,7 +235,7 @@ export function TasksKanbanPage() {
   const [filterAssignee, setFilterAssignee] = useState('');
   const [filterPriority, setFilterPriority] = useState('');
   const [filterLabel, setFilterLabel] = useState('');
-  const [projectOpts, setProjectOpts] = useState<{ id: number; name: string }[]>([]);
+  const [projectOpts, setProjectOpts] = useState<CarouselProject[]>([]);
   const [userOpts, setUserOpts] = useState<{ id: number; name: string }[]>([]);
   const [detailTaskId, setDetailTaskId] = useState<number | null>(null);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -224,11 +246,8 @@ export function TasksKanbanPage() {
     apiClient
       .get('/v1/projects/projects', { params: { per_page: 200 } })
       .then((res) => {
-        const body = res.data as { data?: { id: number; name: string }[] | { data?: { id: number; name: string }[] } };
-        const list = Array.isArray(body.data)
-          ? body.data
-          : ((body.data as { data?: { id: number; name: string }[] })?.data ?? []);
-        setProjectOpts(list as { id: number; name: string }[]);
+        const rows = normalizeListPayload(res.data) as CarouselProject[];
+        setProjectOpts(rows.filter((row) => Number.isFinite(Number(row.id))));
       })
       .catch(() => {});
     apiClient
@@ -294,24 +313,21 @@ export function TasksKanbanPage() {
           start,
           end,
           project_id: filterProject || undefined,
+          assignee_id: filterAssignee || undefined,
+          priority: filterPriority || undefined,
+          label: filterLabel || undefined,
         },
       });
       const rows = normalizeListPayload(res.data) as TaskRow[];
-      setCalendarEvents(
-        rows
-          .filter((r) => r.due_at)
-          .map((r) => ({
-            id: Number(r.id),
-            title: String(r.title ?? `#${r.id}`),
-            due_at: String(r.due_at),
-          }))
-      );
+      // Every scheduled task (start and/or due date) becomes an inclusive
+      // [start..end] range — never only its final day.
+      setCalendarEvents(rows.map(taskToCalendarEvent).filter((e) => e !== null) as TaskCalendarEvent[]);
     } catch (e) {
       setError(getAxiosMessage(e));
     } finally {
       setViewsLoading(false);
     }
-  }, [viewMonth, filterProject]);
+  }, [viewMonth, filterProject, filterAssignee, filterPriority, filterLabel]);
 
   const loadGantt = useCallback(async () => {
     setViewsLoading(true);
@@ -342,16 +358,8 @@ export function TasksKanbanPage() {
   const columns = data?.columns ?? [];
   const cards = data?.cards ?? [];
 
-  const stats = useMemo(() => {
-    const byCol = new Map<number, number>();
-    for (const c of columns) byCol.set(c.id, 0);
-    for (const card of cards) {
-      const cid = card.column_id ?? columns[0]?.id;
-      if (cid == null) continue;
-      byCol.set(cid, (byCol.get(cid) ?? 0) + 1);
-    }
-    return { total: cards.length, byCol };
-  }, [cards, columns]);
+  // Real counters derived from the API payload — never hardcoded.
+  const stats = useMemo(() => computeKanbanStats(columns, cards), [cards, columns]);
 
   const cardsByCol = useMemo(() => {
     const m = new Map<number, typeof cards>();
@@ -363,6 +371,10 @@ export function TasksKanbanPage() {
       arr.push(card);
       m.set(cid, arr);
     }
+    // Importance (priority) → date, oldest on top, newest at the bottom.
+    // Ties (same priority and date, or no date) fall back to id ascending so
+    // the order is deterministic between reloads.
+    for (const [cid, arr] of m) m.set(cid, sortKanbanCards(arr));
     return m;
   }, [cards, columns]);
 
@@ -479,6 +491,17 @@ export function TasksKanbanPage() {
       />
 
       <Card variant="glass" className="min-w-0 overflow-hidden">
+        <CardContent className="min-w-0 p-3 sm:p-6">
+          <ProjectCarousel
+            projects={projectOpts}
+            value={filterProject}
+            onChange={setFilterProject}
+            statusLabel={projectStatusLabel}
+          />
+        </CardContent>
+      </Card>
+
+      <Card variant="glass" className="min-w-0 overflow-hidden">
         <CardHeader className="space-y-3 p-3 sm:p-6">
           <CardTitle className="text-base">{t('filters')}</CardTitle>
           <PmFilterBar
@@ -503,7 +526,7 @@ export function TasksKanbanPage() {
                   <SelectItem value="__all__">{t('allProjects')}</SelectItem>
                   {projectOpts.map((p) => (
                     <SelectItem key={p.id} value={String(p.id)}>
-                      {p.name}
+                      {projectIdentity(p).businessName || String(p.name ?? p.id)}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -560,7 +583,10 @@ export function TasksKanbanPage() {
             <span>{t('tasksPerColumn', { count: formatDigits(stats.total) })}</span>
             {columns.map((c) => (
               <span key={c.id} className="rounded-md bg-muted/60 px-1.5 py-0.5">
-                {t('columnCount', { name: c.name, count: formatDigits(stats.byCol.get(c.id) ?? 0) })}
+                {t('columnCount', {
+                  name: columnLabel(c.name),
+                  count: formatDigits(stats.byCol.get(c.id) ?? 0),
+                })}
               </span>
             ))}
           </div>
@@ -639,7 +665,7 @@ export function TasksKanbanPage() {
                   const wip =
                     col.wip_limit != null ? `${formatDigits(colCards.length)}/${formatDigits(col.wip_limit)}` : null;
                   return (
-                    <ColumnDrop key={col.id} colId={col.id} name={col.name} color={col.color} wip={wip}>
+                    <ColumnDrop key={col.id} colId={col.id} name={columnLabel(col.name)} color={col.color} wip={wip}>
                       {[...lanes.entries()].map(([lane, laneCards]) => (
                         <div key={lane || 'all'} className="space-y-2">
                           {lane ? <p className="text-[11px] text-muted-foreground">{lane}</p> : null}

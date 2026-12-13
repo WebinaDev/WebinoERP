@@ -263,9 +263,12 @@ class HrmApprovalWorkflow
         $next = $done ? $step : $step + 1;
         $status = $done ? self::STATUS_APPROVED : $this->statusForStep($next, $type);
 
-        // Map status specifically for leave and mission 2-step workflow:
-        // Step 1 done -> manager_approved (or pending_hr), Final done -> hr_approved (or approved)
-        if (in_array($type, ['leave', 'mission'], true)) {
+        // Map status specifically for the DEFAULT leave and mission 2-step
+        // workflow (no custom flow configured):
+        // Step 1 done -> manager_approved, Final done -> hr_approved.
+        // Configured flows follow the generic chain so a single-step custom
+        // flow (e.g. one finance/user step) finishes as `approved`.
+        if (in_array($type, ['leave', 'mission'], true) && ! $this->hasCustomFlow($type)) {
             if ($step === 1 && ! $done) {
                 $status = 'manager_approved';
             } elseif ($done) {

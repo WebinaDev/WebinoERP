@@ -21,14 +21,25 @@ use Modules\Hrm\Entities\HrmTimesheet;
 
 class IranianPayrollCalculator
 {
-    public function settings(): array
+    /**
+     * Canonical statutory defaults (قانون کار ۱۴۰۵). Spec: tests/Unit/HrmIranianPayroll1405Test.php,
+     * tests/Feature/HrmApiTest.php and the 1405-law migration seed. Stored settings
+     * (hrm_payroll_settings) override these per-key in settings().
+     *
+     * @return array<string, mixed>
+     */
+    public function defaults(): array
     {
-        $defaults = [
+        return [
+            'law_year' => 1405,
+            'law_year_label' => '۱۴۰۵',
+            'law_year_note' => 'مقادیر پیش‌فرض مصوبه مزد / بودجه ۱۴۰۵ (ریال). قابل ویرایش در تنظیمات حقوق.',
             'housing_allowance' => 14000000,
             'bon_allowance' => 18000000,
             'child_allowance_per_child' => 7166184,
             'marriage_allowance' => 5000000,
             'monthly_hours' => 220,
+            'working_days_per_month' => 30,
             'overtime_multiplier' => 1.4,
             'night_shift_multiplier' => 1.35,
             'holiday_shift_multiplier' => 1.40,
@@ -37,6 +48,30 @@ class IranianPayrollCalculator
             'employer_insurance_percent' => 20,
             'unemployment_insurance_percent' => 3,
             'insurance_ceiling' => 221550000,
+            'minimum_monthly_wage' => 166255500,
+            'minimum_daily_wage' => 5541850,
+            'minimum_hourly_wage' => 756050,
+            'seniority_daily_rate' => 166667,
+            'seniority_monthly_amount' => 5000000,
+            'min_wage_engagements' => ['full_time'],
+            'apply_benefits_engagements' => ['full_time', 'part_time', 'remote'],
+            // SSO / workshop identity (insurance list exports).
+            'workshop_code' => '',
+            'workshop_name' => '',
+            'workshop_address' => '',
+            'employer_name' => '',
+            'sso_list_no' => '',
+            'sso_contract_row' => '',
+            'sso_list_description' => '',
+            // HR notification channels (HrmNotifier) — tokens are write-only
+            // and stripped from settingsGet responses.
+            'external_notifications_enabled' => true,
+            'notify_channels' => [],
+            'notify_events' => [],
+            'telegram_bot_token' => '',
+            'bale_bot_token' => '',
+            'eydi_month' => 12,
+            'eydi_months_factor' => 2,
             'eydi_min_wage_months' => 2,
             'eydi_cap_min_wage_months' => 3,
             'eydi_prorate' => true,
@@ -51,6 +86,17 @@ class IranianPayrollCalculator
                 ['limit' => null, 'rate' => 0.30],
             ],
         ];
+    }
+
+    /**
+     * Stored settings merged over the canonical defaults. Keys missing from the
+     * defaults are ignored (stored values only apply to known keys).
+     *
+     * @return array<string, mixed>
+     */
+    public function settings(): array
+    {
+        $defaults = $this->defaults();
 
         if (Schema::hasTable('hrm_payroll_settings')) {
             $rows = HrmPayrollSetting::all()->pluck('value', 'key')->toArray();
@@ -62,6 +108,94 @@ class IranianPayrollCalculator
         }
 
         return $defaults;
+    }
+
+    /**
+     * عیدی (year-end bonus): 2× monthly wage, capped at 3× the statutory minimum
+     * monthly wage, prorated by service months when eydi_prorate is enabled.
+     */
+    public function eydiAmount(float $base, array $settings, ?HrmEmployee $employee = null): float
+    {
+        $factor = (float) ($settings['eydi_months_factor'] ?? $settings['eydi_min_wage_months'] ?? 2);
+        $capMonths = (float) ($settings['eydi_cap_min_wage_months'] ?? 3);
+        $minWage = (float) ($settings['minimum_monthly_wage'] ?? 0);
+
+        $amount = $base * $factor;
+        if ($minWage > 0 && $capMonths > 0) {
+            $amount = min($amount, $minWage * $capMonths);
+        }
+
+        if (! empty($settings['eydi_prorate']) && $employee !== null && $employee->hire_date !== null) {
+            $months = (int) floor(now()->diffInMonths(Carbon::parse($employee->hire_date)));
+            if ($months > 0) {
+                $months = min(12, $months);
+                $amount *= $months / 12;
+            }
+        }
+
+        return round($amount, 2);
+    }
+
+    /**
+     * سنوات پایان خدمت (severance): one month of the last wage per year of
+     * service, prorated by months when severance_prorate is enabled.
+     */
+    public function severanceAmount(HrmEmployee $employee, float $base, array $settings): float
+    {
+        $monthsPerYear = max(0, (float) ($settings['severance_months_per_year'] ?? 1));
+        if ($employee->hire_date === null) {
+            return 0.0;
+        }
+
+        $months = (int) floor(now()->diffInMonths(Carbon::parse($employee->hire_date)));
+        if ($months <= 0) {
+            return 0.0;
+        }
+
+        $amount = ($base * $monthsPerYear) * ($months / 12);
+        if (empty($settings['severance_prorate'])) {
+            $amount = ($base * $monthsPerYear) * floor($months / 12);
+        }
+
+        return round($amount, 2);
+    }
+
+    /**
+     * Clear every payroll artifact of a run so it can be recalculated safely
+     * (idempotent calculate / payslip re-issue).
+     */
+    public function resetRun(int $runId): void
+    {
+        HrmPayrollItem::query()->where('payroll_run_id', $runId)->delete();
+
+        if (Schema::hasTable('hrm_loan_installments') && Schema::hasColumn('hrm_loan_installments', 'payroll_run_id')) {
+            HrmLoanInstallment::query()->where('payroll_run_id', $runId)->delete();
+        }
+    }
+
+    /**
+     * breakdown.lines as the code => amount map the payslip template and the
+     * issue-payslip page expect (e.g. lines.bon). Rows without an explicit code
+     * fall back to a slug of their title.
+     *
+     * @param  array<int, array<string, mixed>>  $lines
+     * @return array<string, float>
+     */
+    private function lineTotals(array $lines): array
+    {
+        $totals = [];
+        foreach ($lines as $i => $row) {
+            $code = (string) ($row['code'] ?? '');
+            if ($code === '') {
+                $code = str_replace('-', '_', mb_strtolower(preg_replace('/[^a-zA-Z0-9]+/', '-', (string) ($row['title'] ?? '')) ?: ''));
+                if ($code === '') {
+                    $code = 'line_'.$i;
+                }
+            }
+            $totals[$code] = round((float) ($row['amount'] ?? 0), 2);
+        }
+
+        return $totals;
     }
 
     public function forEmployee(HrmEmployee $employee, int $year, int $month, ?int $runId = null, bool $includeRetro = true): array
@@ -105,29 +239,73 @@ class IranianPayrollCalculator
             $bon = round($bon * $ratio, 2);
         }
 
-        if ($housing > 0) {
-            $lines[] = ['title' => 'حق مسکن', 'amount' => $housing, 'is_insurable' => true, 'is_taxable' => true];
-        }
-        if ($bon > 0) {
-            $lines[] = ['title' => 'بن و خواربار', 'amount' => $bon, 'is_insurable' => true, 'is_taxable' => true];
+        /**
+         * Earning lines keyed by component code (bon, housing, child, …).
+         * When the organization component catalogue (hrm_payroll_components,
+         * seeded by the 1405-law migration) is present it supersedes the
+         * settings-based statutory amounts; otherwise the statutory fallback below
+         * applies. Freelance/project engagements receive no benefit lines.
+         */
+        $benefitRows = [];
+        $orgComponents = collect();
+        if (! in_array($engagement, ['freelance', 'project'], true) && Schema::hasTable('hrm_payroll_components')) {
+            $orgComponents = \Illuminate\Support\Facades\DB::table('hrm_payroll_components')
+                ->where('is_active', true)
+                ->where('type', 'earning')
+                ->get();
         }
 
-        // Child allowance (اولاد)
-        $children = (int) ($employee->profile?->children_count ?? 0);
-        if ($children > 0 && ! in_array($engagement, ['freelance', 'project'], true)) {
-            $childRate = (float) ($settings['child_allowance_per_child'] ?? 0);
-            $childTotal = round($childRate * $children, 2);
-            $lines[] = ['title' => "حق اولاد ({$children} فرزند)", 'amount' => $childTotal, 'is_insurable' => false, 'is_taxable' => false];
-        }
+        if ($orgComponents->isNotEmpty()) {
+            $insuredDependents = (int) $employee->dependents()->where('is_insured', true)->count();
+            $isMarried = ($employee->marital_status ?? 'single') === 'married';
+            $eydiMonth = (int) ($settings['eydi_month'] ?? 12);
 
-        // Marriage allowance (تأهل)
-        $marital = $employee->marital_status ?? 'single';
-        if ($marital === 'married' && ! in_array($engagement, ['freelance', 'project'], true)) {
-            $marriage = (float) ($settings['marriage_allowance'] ?? 0);
-            if ($marriage > 0) {
-                $lines[] = ['title' => 'حق تأهل', 'amount' => $marriage, 'is_insurable' => true, 'is_taxable' => true];
+            foreach ($orgComponents as $component) {
+                $defaultAmount = (float) $component->default_amount;
+                $amount = match ((string) $component->calculation) {
+                    'per_insured_dependent' => $defaultAmount * $insuredDependents,
+                    'marital' => $isMarried ? $defaultAmount : 0.0,
+                    // عیدی فقط در ماه اعیاد؛ سنوات در پیش‌نمایش/انهای خدمت لحاظ می‌شود.
+                    'eydi' => ((int) $month === $eydiMonth) ? $this->eydiAmount($base, $settings, $employee) : 0.0,
+                    'severance' => 0.0,
+                    default => $defaultAmount,
+                };
+
+                $benefitRows[(string) $component->code] = [
+                    'code' => (string) $component->code,
+                    'title' => (string) $component->name,
+                    'amount' => round($amount, 2),
+                    'is_insurable' => (bool) ($component->is_insurable ?? true),
+                    'is_taxable' => (bool) ($component->is_taxable ?? true),
+                ];
+            }
+        } else {
+            if ($housing > 0) {
+                $benefitRows['housing'] = ['code' => 'housing', 'title' => 'حق مسکن', 'amount' => $housing, 'is_insurable' => true, 'is_taxable' => true];
+            }
+            if ($bon > 0) {
+                $benefitRows['bon'] = ['code' => 'bon', 'title' => 'بن و خواربار', 'amount' => $bon, 'is_insurable' => true, 'is_taxable' => true];
+            }
+
+            // Child allowance (اولاد)
+            $children = (int) ($employee->profile?->children_count ?? 0);
+            if ($children > 0 && ! in_array($engagement, ['freelance', 'project'], true)) {
+                $childRate = (float) ($settings['child_allowance_per_child'] ?? 0);
+                $childTotal = round($childRate * $children, 2);
+                $benefitRows['child'] = ['code' => 'child', 'title' => "حق اولاد ({$children} فرزند)", 'amount' => $childTotal, 'is_insurable' => false, 'is_taxable' => false];
+            }
+
+            // Marriage allowance (تأهل)
+            $marital = $employee->marital_status ?? 'single';
+            if ($marital === 'married' && ! in_array($engagement, ['freelance', 'project'], true)) {
+                $marriage = (float) ($settings['marriage_allowance'] ?? 0);
+                if ($marriage > 0) {
+                    $benefitRows['marital'] = ['code' => 'marital', 'title' => 'حق تأهل', 'amount' => $marriage, 'is_insurable' => true, 'is_taxable' => true];
+                }
             }
         }
+
+        $lines = array_values($benefitRows);
 
         // Active Compensation Package or Custom Salary Structure Components
         $insuranceOn = ! in_array($engagement, ['freelance', 'project'], true);
@@ -167,12 +345,29 @@ class IranianPayrollCalculator
 
             foreach ($assignedComponents as $component) {
                 $amount = (float) $component->pivot->amount;
-                $lines[] = [
+                $row = [
+                    'code' => (string) ($component->code ?? ''),
                     'title' => $component->name,
                     'amount' => $amount,
                     'is_insurable' => (bool) $component->is_insurable,
                     'is_taxable' => (bool) ($component->is_taxable ?? true),
                 ];
+
+                // An employee-assigned component overrides the organization-wide
+                // line with the same code instead of double-counting it.
+                $replaced = false;
+                if ($row['code'] !== '') {
+                    foreach ($lines as $i => $existing) {
+                        if (($existing['code'] ?? null) === $row['code']) {
+                            $lines[$i] = $row;
+                            $replaced = true;
+                            break;
+                        }
+                    }
+                }
+                if (! $replaced) {
+                    $lines[] = $row;
+                }
             }
         }
 
@@ -275,7 +470,13 @@ class IranianPayrollCalculator
 
         $shiftTotal = round($nightAllowance + $holidayAllowance + $shiftAllowance, 2);
         $earnings = round(array_sum(array_column($lines, 'amount')) + $overtime + $shiftTotal + $mission + $totalRetro, 2);
-        $gross = round($base + $earnings, 2);
+
+        if ((string) ($employee->pay_basis ?? '') === 'project_fee') {
+            // حق‌الزحمه پروژه: the agreed fee IS the gross for the period.
+            $gross = round((float) ($employee->project_fee ?? 0), 2);
+        } else {
+            $gross = round($base + $earnings, 2);
+        }
 
         if ($insuranceOn) {
             $insurable += $overtime + $shiftTotal + $mission;
@@ -328,7 +529,7 @@ class IranianPayrollCalculator
             'net' => $net,
             'breakdown' => [
                 'base' => $base,
-                'lines' => $lines,
+                'lines' => $this->lineTotals($lines),
                 'overtime' => $overtime,
                 'night_allowance' => $nightAllowance,
                 'holiday_allowance' => $holidayAllowance,
@@ -339,6 +540,9 @@ class IranianPayrollCalculator
                 'retro_prior_years' => $retroPriorYears,
                 'retro_total' => $totalRetro,
                 'gross' => $gross,
+                'insurance_applicable' => $insuranceOn,
+                'tax_applicable' => $taxOn,
+                'earnings_total' => $earnings,
                 'insurable' => round($insurableBase, 2),
                 'employee_insurance' => $employeeIns,
                 'employer_insurance' => $employerIns,
@@ -362,8 +566,15 @@ class IranianPayrollCalculator
         $prevLimit = 0.0;
 
         foreach ($brackets as $b) {
-            $limit = $b['limit'] !== null ? (float) $b['limit'] : null;
-            $rate = (float) $b['rate'];
+            // Supports both bracket shapes: {limit, rate-fraction} (calculator
+            // defaults) and {up_to, rate-percent} (1405-law settings seed).
+            if (array_key_exists('up_to', $b)) {
+                $limit = $b['up_to'] !== null ? (float) $b['up_to'] : null;
+                $rate = (float) $b['rate'] / 100;
+            } else {
+                $limit = $b['limit'] !== null ? (float) $b['limit'] : null;
+                $rate = (float) $b['rate'];
+            }
 
             if ($limit === null) {
                 if ($taxable > $prevLimit) {

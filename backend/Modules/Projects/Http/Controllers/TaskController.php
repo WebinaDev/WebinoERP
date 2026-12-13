@@ -132,25 +132,25 @@ class TaskController extends Controller
         ]);
     }
 
-    public function destroy(int $id): JsonResponse
+    public function destroy(Request $request, int $id, CustomerAccess $access): JsonResponse
     {
-        ProjectTask::query()->whereKey($id)->delete();
+        $this->visibleTask($request, $id, $access)->delete();
 
         return response()->json([], 204);
     }
 
-    public function updateAssignee(Request $request, int $id): JsonResponse
+    public function updateAssignee(Request $request, int $id, CustomerAccess $access): JsonResponse
     {
-        $task = ProjectTask::query()->findOrFail($id);
+        $task = $this->visibleTask($request, $id, $access);
         $data = $request->validate(['assignee_id' => 'nullable|exists:users,id']);
         $task->update($data);
 
         return response()->json(['data' => $task->fresh()]);
     }
 
-    public function addComment(Request $request, int $id): JsonResponse
+    public function addComment(Request $request, int $id, CustomerAccess $access): JsonResponse
     {
-        ProjectTask::query()->findOrFail($id);
+        $this->visibleTask($request, $id, $access);
         $data = $request->validate(['body' => 'required|string']);
         $c = TaskComment::query()->create([
             'task_id' => $id,
@@ -162,27 +162,27 @@ class TaskController extends Controller
         return response()->json(['data' => $c], 201);
     }
 
-    public function saveContent(Request $request, int $id): JsonResponse
+    public function saveContent(Request $request, int $id, CustomerAccess $access): JsonResponse
     {
-        $task = ProjectTask::query()->findOrFail($id);
+        $task = $this->visibleTask($request, $id, $access);
         $data = $request->validate(['content' => 'nullable|string']);
         $task->update($data);
 
         return response()->json(['data' => $task]);
     }
 
-    public function manageChecklist(Request $request, int $id): JsonResponse
+    public function manageChecklist(Request $request, int $id, CustomerAccess $access): JsonResponse
     {
-        $task = ProjectTask::query()->findOrFail($id);
+        $task = $this->visibleTask($request, $id, $access);
         $data = $request->validate(['checklist' => 'required|array']);
         $task->update(['checklist' => $data['checklist']]);
 
         return response()->json(['data' => $task]);
     }
 
-    public function logTime(Request $request, int $id): JsonResponse
+    public function logTime(Request $request, int $id, CustomerAccess $access): JsonResponse
     {
-        $task = ProjectTask::query()->findOrFail($id);
+        $task = $this->visibleTask($request, $id, $access);
         $logs = $task->time_logs ?? [];
         $logs[] = array_merge($request->validate([
             'minutes' => 'required|integer|min:1',
@@ -242,8 +242,9 @@ class TaskController extends Controller
         return response()->json(['data' => $task->fresh()]);
     }
 
-    public function addLink(Request $request, int $id): JsonResponse
+    public function addLink(Request $request, int $id, CustomerAccess $access): JsonResponse
     {
+        $this->visibleTask($request, $id, $access);
         $data = $request->validate([
             'target_task_id' => 'required|exists:prj_tasks,id',
             'link_type' => 'nullable|string|max:50',
@@ -257,8 +258,9 @@ class TaskController extends Controller
         return response()->json(['data' => ['link_id' => $link->id]], 201);
     }
 
-    public function removeLink(int $id, int $linkId): JsonResponse
+    public function removeLink(Request $request, int $id, int $linkId, CustomerAccess $access): JsonResponse
     {
+        $this->visibleTask($request, $id, $access);
         TaskLink::query()->where('source_task_id', $id)->whereKey($linkId)->delete();
 
         return response()->json([], 204);
@@ -317,25 +319,52 @@ class TaskController extends Controller
         return response()->json(['data' => $row], 201);
     }
 
-    public function calendar(Request $request): JsonResponse
+    public function calendar(Request $request, CustomerAccess $access): JsonResponse
     {
-        $q = ProjectTask::query()->whereNotNull('due_at')->orderBy('due_at')->limit(500);
-        if ($request->filled('start')) {
-            $q->whereDate('due_at', '>=', $request->input('start'));
+        // Every scheduled task (start and/or due date) must be visible in the day view.
+        // A task with a start..due span intersects the window on each related day,
+        // so it is not limited to its final day.
+        $q = ProjectTask::query()
+            ->where(function ($query) {
+                $query->whereNotNull('due_at')->orWhereNotNull('starts_at');
+            })
+            ->limit(500);
+        $access->scopeTasks($q, $request->user());
+
+        $start = trim((string) $request->input('start'));
+        if ($start !== '') {
+            $from = strlen($start) === 10 ? $start.' 00:00:00' : $start;
+            $q->whereRaw('COALESCE(due_at, starts_at) >= ?', [$from]);
         }
-        if ($request->filled('end')) {
-            $q->whereDate('due_at', '<=', $request->input('end'));
+        $end = trim((string) $request->input('end'));
+        if ($end !== '') {
+            $to = strlen($end) === 10 ? $end.' 23:59:59' : $end;
+            $q->whereRaw('COALESCE(starts_at, due_at) <= ?', [$to]);
         }
         if ($request->filled('project_id')) {
             $q->where('project_id', (int) $request->input('project_id'));
         }
+        if ($request->filled('assignee_id')) {
+            $q->where('assignee_id', (int) $request->input('assignee_id'));
+        }
+        if ($request->filled('priority')) {
+            $q->where('priority', $request->input('priority'));
+        }
+        if ($request->filled('label')) {
+            $q->where('label', 'like', '%'.$request->string('label').'%');
+        }
+        if ($request->filled('status')) {
+            $q->where('status', $request->input('status'));
+        }
+        $q->orderByRaw('COALESCE(due_at, starts_at) ASC');
 
         return response()->json(['data' => $q->get()]);
     }
 
-    public function gantt(Request $request): JsonResponse
+    public function gantt(Request $request, CustomerAccess $access): JsonResponse
     {
         $q = ProjectTask::query()->orderBy('due_at')->limit(200);
+        $access->scopeTasks($q, $request->user());
         if ($request->filled('project_id')) {
             $q->where('project_id', (int) $request->input('project_id'));
         }
@@ -355,9 +384,9 @@ class TaskController extends Controller
         return response()->json(['data' => $data]);
     }
 
-    public function uploadAttachment(Request $request, int $id): JsonResponse
+    public function uploadAttachment(Request $request, int $id, CustomerAccess $access): JsonResponse
     {
-        ProjectTask::query()->findOrFail($id);
+        $this->visibleTask($request, $id, $access);
         $request->validate(['file' => 'required|file|max:10240']);
         $path = $request->file('file')->store('task_attachments', 'public');
         $aid = DB::table('prj_task_attachments')->insertGetId([
@@ -374,8 +403,9 @@ class TaskController extends Controller
         return response()->json(['data' => ['id' => $aid]], 201);
     }
 
-    public function deleteAttachment(int $taskId, int $attachmentId): JsonResponse
+    public function deleteAttachment(Request $request, int $taskId, int $attachmentId, CustomerAccess $access): JsonResponse
     {
+        $this->visibleTask($request, $taskId, $access);
         $row = DB::table('prj_task_attachments')->where('task_id', $taskId)->where('id', $attachmentId)->first();
         if ($row) {
             Storage::disk($row->disk)->delete($row->path);
@@ -385,8 +415,9 @@ class TaskController extends Controller
         return response()->json([], 204);
     }
 
-    public function attachments(int $id): JsonResponse
+    public function attachments(Request $request, int $id, CustomerAccess $access): JsonResponse
     {
+        $this->visibleTask($request, $id, $access);
         $rows = DB::table('prj_task_attachments')->where('task_id', $id)->get();
 
         return response()->json(['data' => $rows]);

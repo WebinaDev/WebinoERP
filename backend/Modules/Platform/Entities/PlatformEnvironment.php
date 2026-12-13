@@ -15,6 +15,16 @@ class PlatformEnvironment extends Model
         'name',
     ];
 
+    public function project()
+    {
+        return $this->belongsTo(PlatformProject::class, 'project_id');
+    }
+
+    public function resources()
+    {
+        return $this->hasMany(PlatformResource::class, 'environment_id');
+    }
+
     protected static function booted(): void
     {
         static::creating(function (self $model) {

@@ -40,8 +40,8 @@ export function OrgContextSwitcher() {
     async function fetchContext() {
       try {
         const [coRes, ctxRes] = await Promise.all([
-          api.get('/api/v1/org/companies').catch(() => ({ data: { data: [] } })),
-          api.get('/api/v1/org/context/active').catch(() => ({ data: { data: {} } })),
+          api.get('/v1/org/companies').catch(() => ({ data: { data: [] } })),
+          api.get('/v1/org/context/active').catch(() => ({ data: { data: {} } })),
         ]);
         if (cancelled) return;
         const list: Company[] = coRes.data?.data ?? [];
@@ -52,7 +52,7 @@ export function OrgContextSwitcher() {
           setActiveCompany(ctx.company);
           if (ctx.branch) setActiveBranch(ctx.branch);
           // fetch branches for active company
-          const brRes = await api.get(`/api/v1/org/branches?company_id=${ctx.company.id}`).catch(() => ({ data: { data: [] } }));
+          const brRes = await api.get(`/v1/org/branches?company_id=${ctx.company.id}`).catch(() => ({ data: { data: [] } }));
           if (!cancelled) setBranches(brRes.data?.data ?? []);
         } else if (list.length > 0) {
           setActiveCompany(list[0]);
@@ -70,10 +70,10 @@ export function OrgContextSwitcher() {
   const handleSwitchCompany = async (co: Company) => {
     setLoading(true);
     try {
-      await api.post('/api/v1/org/context/switch', { company_id: co.id });
+      await api.post('/v1/org/context/switch', { company_id: co.id });
       setActiveCompany(co);
       setActiveBranch(null);
-      const brRes = await api.get(`/api/v1/org/branches?company_id=${co.id}`).catch(() => ({ data: { data: [] } }));
+      const brRes = await api.get(`/v1/org/branches?company_id=${co.id}`).catch(() => ({ data: { data: [] } }));
       setBranches(brRes.data?.data ?? []);
     } catch {
       // fallback
@@ -86,7 +86,7 @@ export function OrgContextSwitcher() {
     if (!activeCompany) return;
     setLoading(true);
     try {
-      await api.post('/api/v1/org/context/switch', { company_id: activeCompany.id, branch_id: br.id });
+      await api.post('/v1/org/context/switch', { company_id: activeCompany.id, branch_id: br.id });
       setActiveBranch(br);
     } catch {
       // fallback

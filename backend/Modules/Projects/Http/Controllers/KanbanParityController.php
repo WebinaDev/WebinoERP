@@ -2,6 +2,7 @@
 
 namespace Modules\Projects\Http\Controllers;
 
+use App\Support\CustomerAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Schema;
@@ -22,7 +23,7 @@ class KanbanParityController extends Controller
         return Schema::hasTable('prj_kanban_boards');
     }
 
-    public function data(Request $request): JsonResponse
+    public function data(Request $request, CustomerAccess $access): JsonResponse
     {
         if ($this->genericKanbanEnabled() && $request->filled('board_id')) {
             $board = PrjKanbanBoard::query()->with(['columns.cards'])->findOrFail($request->integer('board_id'));
@@ -31,6 +32,9 @@ class KanbanParityController extends Controller
         }
 
         if ($this->genericKanbanEnabled() && $request->boolean('ensure_board') && $request->filled('project_id')) {
+            $visibleProject = Project::query()->whereKey($request->integer('project_id'));
+            $access->scopeProjects($visibleProject, $request->user());
+            $visibleProject->firstOrFail();
             $board = $this->ensureProjectBoard($request->integer('project_id'));
 
             return response()->json(['data' => $this->serializeGenericBoard($board)]);
@@ -51,6 +55,7 @@ class KanbanParityController extends Controller
         $taskQuery = ProjectTask::query()
             ->with(['workflowStatus', 'project'])
             ->orderByDesc('id');
+        $access->scopeTasks($taskQuery, $request->user());
 
         if ($projectId) {
             $taskQuery->where('project_id', $projectId);
@@ -77,6 +82,9 @@ class KanbanParityController extends Controller
             'project_id' => $t->project_id,
             'assignee_id' => $t->assignee_id,
             'due_at' => $t->due_at?->toIso8601String(),
+            'starts_at' => $t->starts_at?->toIso8601String(),
+            // Additive fields: client-side ordering (priority → date, oldest first) needs them.
+            'created_at' => $t->created_at?->toIso8601String(),
         ]);
 
         return response()->json([

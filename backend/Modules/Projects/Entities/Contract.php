@@ -50,6 +50,15 @@ class Contract extends Model
         return $this->belongsTo(User::class, 'customer_user_id');
     }
 
+    /**
+     * Business identity (name/logo) source for a contract: the linked CRM
+     * account. Never copied onto the contract row itself.
+     */
+    public function crmAccount(): BelongsTo
+    {
+        return $this->belongsTo(\Modules\Crm\Entities\CrmAccount::class, 'customer_account_id');
+    }
+
     public function project(): BelongsTo
     {
         return $this->belongsTo(Project::class, 'project_id');

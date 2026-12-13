@@ -6513,7 +6513,15 @@
         "noTemplate": "No template",
         "nameRequired": "Project name is required.",
         "created": "Project created"
-      }
+      },
+      "logoAlt": "{name} logo",
+      "emptyLogo": "No logo",
+      "notAvailable": "Not available",
+      "metaContracts": "Contracts: {count}",
+      "metaSites": "Sites: {count}",
+      "metaInvoices": "Invoices: {count}",
+      "metaTickets": "Tickets: {count}",
+      "metaAppointments": "Appointments: {count}"
     },
     "chat": {
       "title": "Team chat",
@@ -6653,7 +6661,11 @@
       "colAssignee": "Assignee",
       "durationDaysShort": "{count}d",
       "progressPercent": "{value}%",
-      "clearFilters": "Clear filters"
+      "clearFilters": "Clear filters",
+      "projectCarousel": "Projects",
+      "projectCarouselHint": "Select a project card to view its kanban.",
+      "rangeEnd": "End",
+      "rangeStartEnd": "{start} → {end}"
     },
     "timeTracking": {
       "active": "Active timer",
@@ -6699,6 +6711,15 @@
       "billableTime": "Billable",
       "nonBillableTime": "Non-billable",
       "byTask": "By task"
+    },
+    "contracts": {
+      "customer": "Customer",
+      "noCustomer": "No customer",
+      "customerLabel": "Contract customer",
+      "changeCustomer": "Change contract customer",
+      "selectCustomer": "Select a customer…",
+      "customerSaved": "Contract customer updated",
+      "identitySource": "Name and logo are read from the customer record"
     }
   },
   "docs": {

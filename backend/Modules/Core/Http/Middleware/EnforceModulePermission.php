@@ -34,6 +34,18 @@ class EnforceModulePermission
             return $next($request);
         }
 
+        // Customer-portal users (role "client") may READ projects-module data:
+        // every projects controller already narrows queries to the CRM accounts
+        // linked to the portal user (App\Support\CustomerAccess). Writes stay
+        // permission-gated so portal logins cannot manage staff-only records.
+        if (
+            $module === 'projects'
+            && in_array($request->method(), ['GET', 'HEAD', 'OPTIONS'], true)
+            && $this->isPortalCustomer($user)
+        ) {
+            return $next($request);
+        }
+
         $permission = $this->resolvePermission($module, $request, $uriSlug);
 
         if ($permission === null) {
@@ -66,6 +78,29 @@ class EnforceModulePermission
         }
 
         return $next($request);
+    }
+
+    /**
+     * Portal customer = client role without any staff role (same rule the
+     * projects/CRM controllers use for row-level scoping).
+     */
+    private function isPortalCustomer(mixed $user): bool
+    {
+        try {
+            if (! method_exists($user, 'hasRole') || ! $user->hasRole('client')) {
+                return false;
+            }
+
+            foreach (\App\Support\CustomerAccess::STAFF_ROLES as $role) {
+                if ($user->hasRole($role)) {
+                    return false;
+                }
+            }
+
+            return true;
+        } catch (\Throwable) {
+            return false;
+        }
     }
 
     private function isSystemManager(mixed $user): bool

@@ -6,6 +6,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Modules\AiContent\Services\ErpAiAssistant;
 use Modules\Crm\Entities\ContentCalendar;
@@ -51,7 +52,31 @@ class CrmExpansionController extends Controller
         if (! empty($data['is_default'])) {
             CrmCompany::query()->update(['is_default' => false]);
         }
-        $company = CrmCompany::query()->create($data);
+
+        $user = $request->user();
+        $company = DB::transaction(function () use ($data, $user): CrmCompany {
+            $company = CrmCompany::query()->create($data);
+
+            // The creator must be able to work inside the company they just
+            // created (context switch and authz both require an active
+            // membership) — same rule as the org module's company store.
+            if ($user && Schema::hasTable('crm_company_users')) {
+                $hasActive = DB::table('crm_company_users')->where('user_id', $user->id)->where('is_active', true)->exists();
+                DB::table('crm_company_users')->updateOrInsert(
+                    ['user_id' => $user->id, 'company_id' => $company->id],
+                    ['is_active' => ! $hasActive, 'created_at' => now(), 'updated_at' => now()]
+                );
+                if (Schema::hasTable('authz_memberships')) {
+                    $hasDefault = DB::table('authz_memberships')->where('user_id', $user->id)->where('is_default_context', true)->exists();
+                    DB::table('authz_memberships')->updateOrInsert(
+                        ['user_id' => $user->id, 'company_id' => $company->id, 'branch_id' => null],
+                        ['status' => 'active', 'is_default_context' => ! $hasDefault, 'created_at' => now(), 'updated_at' => now()]
+                    );
+                }
+            }
+
+            return $company;
+        });
 
         return response()->json(['data' => $company], 201);
     }

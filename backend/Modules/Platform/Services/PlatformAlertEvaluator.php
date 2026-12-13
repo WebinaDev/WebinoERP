@@ -30,6 +30,20 @@ class PlatformAlertEvaluator
             })
             ->get();
 
+        // Evaluate the most severe rules first so that, when several rules
+        // match the same metric (e.g. disk >85% warning AND >95% critical),
+        // the critical event is the one opened and the milder rules dedupe
+        // against it instead of opening a second event for the same metric.
+        $severityRank = fn (string $s): int => match ($s) {
+            'critical' => 3,
+            'warning' => 2,
+            'info' => 1,
+            default => 0,
+        };
+        $rules = $rules->sortBy(
+            fn ($rule) => -$severityRank((string) $rule->severity)
+        )->values();
+
         foreach ($rules as $rule) {
             $this->evaluateRuleForServer($rule, $server);
         }
@@ -63,15 +77,44 @@ class PlatformAlertEvaluator
             }
         }
 
-        // Check if there is already an open or acknowledged event
+        // An active event for the SAME metric on this server (any rule) blocks
+        // a new event — one active alert per server per metric, not per rule.
         $activeEvent = PlatformAlertEvent::query()
-            ->where('rule_id', $rule->id)
             ->where('server_id', $server->id)
             ->whereIn('status', ['open', 'acknowledged'])
+            ->where(function ($q) use ($rule) {
+                $q->where('rule_id', $rule->id)
+                    ->orWhereHas('rule', fn ($qq) => $qq->where('metric_key', $rule->metric_key));
+            })
             ->first();
 
+        $rank = fn (string $s): int => match ($s) {
+            'critical' => 3,
+            'warning' => 2,
+            'info' => 1,
+            default => 0,
+        };
+
         if ($breached) {
-            if (! $activeEvent) {
+            $suppressed = $activeEvent !== null
+                && $rank((string) $activeEvent->severity) >= $rank((string) $rule->severity);
+
+            if ($activeEvent && $suppressed) {
+                // Same-or-higher severity already active for this metric:
+                // just refresh the observed value on that event.
+                $activeEvent->update([
+                    'metric_value' => $lastValue,
+                ]);
+            } else {
+                if ($activeEvent) {
+                    // A milder event is open for this metric and a stricter rule
+                    // now breaches: close it and open the escalated event.
+                    $activeEvent->update([
+                        'status' => 'resolved',
+                        'resolved_at' => now(),
+                    ]);
+                }
+
                 // Open new alert event (deduped)
                 PlatformAlertEvent::query()->create([
                     'rule_id' => $rule->id,
@@ -94,11 +137,6 @@ class PlatformAlertEvaluator
                         'threshold' => (float) $rule->threshold,
                         'duration_seconds' => $rule->duration_seconds,
                     ],
-                ]);
-            } else {
-                // Update current metric value on existing event
-                $activeEvent->update([
-                    'metric_value' => $lastValue,
                 ]);
             }
         } else {

@@ -31,7 +31,7 @@ trait SiteBuilderDefinitions
             ['slug' => 'academy', 'name_fa' => 'آکادمی', 'name_en' => 'Academy', 'module_slug' => 'academy', 'sort_order' => 8],
             ['slug' => 'cafe', 'name_fa' => 'کافه', 'name_en' => 'Cafe', 'module_slug' => 'cafe', 'sort_order' => 9],
             ['slug' => 'resume', 'name_fa' => 'رزومه', 'name_en' => 'Resume', 'module_slug' => 'resume', 'sort_order' => 10, 'is_addon' => true, 'is_builtin' => true, 'default_enabled' => false],
-            ['slug' => 'link-hub', 'name_fa' => 'لینک‌ها', 'name_en' => 'Links', 'module_slug' => 'link-hub', 'sort_order' => 14, 'is_builtin' => true, 'default_enabled' => true],
+            ['slug' => 'link-hub', 'name_fa' => 'لینک‌هاب', 'name_en' => 'Links', 'module_slug' => 'link-hub', 'sort_order' => 14, 'is_builtin' => true, 'default_enabled' => true],
             ['slug' => 'corporate', 'name_fa' => 'شرکتی', 'name_en' => 'Corporate', 'module_slug' => 'corporate', 'sort_order' => 11],
             ['slug' => 'accounting', 'name_fa' => 'حسابداری', 'name_en' => 'Accounting', 'module_slug' => 'accounting', 'sort_order' => 12, 'is_addon' => true, 'default_enabled' => false],
             // Opt-in only: never attach to site-type defaults / packages. Enable via ERP selection (e.g. علی خبری).
@@ -41,6 +41,8 @@ trait SiteBuilderDefinitions
         $hasIcon = Schema::hasColumn('webino_dashboard_features', 'icon');
         $hasBuiltin = Schema::hasColumn('webino_dashboard_features', 'is_builtin');
         foreach ($features as $f) {
+            // Apply the ICONS catalogue (e.g. link-hub → ri-links-line).
+            $f['icon'] = self::ICONS[$f['slug']] ?? null;
             if (! $hasIcon) {
                 unset($f['icon']);
             }

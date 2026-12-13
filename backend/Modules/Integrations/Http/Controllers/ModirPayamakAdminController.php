@@ -1295,6 +1295,9 @@ class ModirPayamakAdminController extends Controller
     /** @return array<string, mixed> */
     protected function sendOne(string $domain, string $from, string $code, string $to, array $params, string $role = '', bool $charge = true): array
     {
+        // Mock mode simulates the edge locally (MODIRPAYAMAK_MOCK=true, forced in
+        // phpunit): no real SMS leaves the box, so no balance gate and no debit.
+        $charge = $charge && ! (bool) config('integrations.modirpayamak.mock', false);
         $price = $this->manager->pricePerUnit();
         if ($charge) {
             $account = $this->manager->getOrCreateAccount($domain);

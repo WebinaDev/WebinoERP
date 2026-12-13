@@ -71,3 +71,6 @@ frontend/.lighthouseci/
 *.tmp
 *.temp
 
+
+# Browser verification screenshots (local evidence, not source)
+.browser-shots/

@@ -18,7 +18,7 @@ class ProjectController extends Controller
 {
     public function index(Request $request, CustomerAccess $access, ProjectProgress $progress, ProjectPortalLinks $links): JsonResponse
     {
-        $query = Project::query()->orderByDesc('created_at');
+        $query = Project::query()->with('account:id,name,brand_name,logo_url')->orderByDesc('created_at');
         $access->scopeProjects($query, $request->user());
         if ($request->filled('search')) {
             $s = '%'.$request->string('search').'%';
@@ -36,6 +36,7 @@ class ProjectController extends Controller
         $paginator = $query->paginate($perPage);
         $progress->decorate($paginator->getCollection());
         $links->attach($paginator->getCollection());
+        $this->attachCustomerIdentity($paginator->getCollection());
 
         return response()->json([
             'data' => $paginator->items(),
@@ -51,9 +52,30 @@ class ProjectController extends Controller
     public function show(Request $request, Project $project, CustomerAccess $access, ProjectProgress $progress): JsonResponse
     {
         $this->visibleProject($request, $project, $access);
+        $project->load('account:id,name,brand_name,logo_url');
         $progress->decorate([$project]);
+        $this->attachCustomerIdentity([$project]);
 
         return response()->json(['data' => $project]);
+    }
+
+    /**
+     * Business identity (name + logo) is read from the linked CRM account — the single
+     * source of truth — so a customer rename/re-logo is reflected everywhere without
+     * copying the values into projects, contracts, sites or licenses.
+     *
+     * @param  iterable<int, Project>  $projects
+     */
+    private function attachCustomerIdentity(iterable $projects): void
+    {
+        foreach ($projects as $project) {
+            $account = $project->relationLoaded('account') ? $project->account : null;
+            $project->setAttribute('customer', $account === null ? null : [
+                'id' => $account->id,
+                'name' => $account->name,
+                'logo_url' => $account->logo_url,
+            ]);
+        }
     }
 
     public function store(Request $request): JsonResponse
@@ -151,9 +173,10 @@ class ProjectController extends Controller
     public function details(Request $request, int $id, CustomerAccess $access, ProjectProgress $progress, ProjectPortalLinks $links): JsonResponse
     {
         $p = $this->findVisible($request, $id, $access);
-        $p->load(['tasks', 'contracts', 'tickets', 'milestones', 'account:id,name,website']);
+        $p->load(['tasks', 'contracts', 'tickets', 'milestones', 'account:id,name,brand_name,logo_url,website']);
         $progress->decorate([$p]);
         $links->attach([$p]);
+        $this->attachCustomerIdentity([$p]);
 
         return response()->json(['data' => $p]);
     }
