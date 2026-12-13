@@ -34,13 +34,19 @@ return new class extends Migration
             return;
         }
         if (! $this->isNullable()) {
-            return;
+            return; // already at the rolled-back structure
         }
-        // Non-destructive rollback: restoring NOT NULL would fail (MySQL) or
-        // require deleting punches without a parsed time when any NULL exists —
-        // keep the column nullable instead of losing audit rows.
-        if (DB::table('hrm_attendance_punches')->whereNull('punched_at')->exists()) {
-            return;
+        // Read-only pre-flight: any NULL punch means NOT NULL cannot come back
+        // without destroying audit rows. Fail loudly instead of silently
+        // skipping: Migrator::runDown() only removes the repository record
+        // AFTER down() returns, so throwing keeps migrations table == schema,
+        // and nothing is deleted or modified here.
+        $nulls = (int) DB::table('hrm_attendance_punches')->whereNull('punched_at')->count();
+        if ($nulls > 0) {
+            throw new RuntimeException(
+                "Rollback refused: cannot restore NOT NULL on hrm_attendance_punches.punched_at ({$nulls} NULL row(s)). "
+                .'No rows were deleted or modified. Repair or remove the NULL rows first, then run the rollback again.'
+            );
         }
 
         Schema::table('hrm_attendance_punches', function (Blueprint $t) {

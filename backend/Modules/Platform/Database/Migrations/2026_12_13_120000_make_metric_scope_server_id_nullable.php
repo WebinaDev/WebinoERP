@@ -35,20 +35,39 @@ return new class extends Migration
 
     public function down(): void
     {
+        $targets = [];
+        $violations = [];
+
+        // Pre-flight: decide everything before touching the schema, so a blocked
+        // rollback can never leave a partially-rolled-back structure behind
+        // (even on engines without transactional DDL).
         foreach (self::TABLES as $table) {
             if (! Schema::hasTable($table) || ! Schema::hasColumn($table, 'server_id')) {
                 continue;
             }
             if (! $this->isNullable($table, 'server_id')) {
+                continue; // already at the rolled-back structure
+            }
+            $nulls = (int) DB::table($table)->whereNull('server_id')->count();
+            if ($nulls > 0) {
+                $violations[] = "{$table}.server_id ({$nulls} NULL row(s))";
                 continue;
             }
-            // Non-destructive rollback: restoring NOT NULL would fail (MySQL) or
-            // require deleting scope-less rows when any NULL exists — keep the
-            // column nullable instead of losing data.
-            if (DB::table($table)->whereNull('server_id')->exists()) {
-                continue;
-            }
+            $targets[] = $table;
+        }
 
+        if ($violations !== []) {
+            // Fail loudly, WITHOUT deleting migration history or any data:
+            // Migrator::runDown() only removes the repository record AFTER
+            // down() returns, so throwing keeps migrations table == schema.
+            // No row is deleted or modified here — the check is read-only.
+            throw new RuntimeException(
+                'Rollback refused: cannot restore NOT NULL on '.implode(', ', $violations)
+                .'. No rows were deleted or modified. Repair or remove the NULL rows first, then run the rollback again.'
+            );
+        }
+
+        foreach ($targets as $table) {
             Schema::table($table, function (Blueprint $t) {
                 $t->foreignId('server_id')->change();
             });
